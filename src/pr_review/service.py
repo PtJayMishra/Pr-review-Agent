@@ -18,16 +18,20 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
+from pr_review.accounts.crypto import VaultCipher
+from pr_review.accounts.github_auth import PerUserAuth, acting_as
+from pr_review.accounts.service import AccountService
 from pr_review.agents.prompts import PROMPT_VERSION
 from pr_review.config import Settings
 from pr_review.domain.errors import ReviewConflictError, ReviewNotFoundError, TransientError
 from pr_review.domain.models import (
+    AgentResult,
     ApprovalDecision,
     PRMetadata,
     ReviewRecord,
     ReviewStatus,
 )
-from pr_review.github.auth import build_auth
+from pr_review.github.auth import GitHubAuth, build_auth
 from pr_review.github.client import GitHubClient
 from pr_review.github.urls import parse_pull_request_url
 from pr_review.graph.builder import build_graph, checkpoint_serializer
@@ -55,7 +59,9 @@ class ReviewService:
         llm: LLMProvider,
         repository: ReviewRepository,
         checkpointer: BaseCheckpointSaver[Any],
+        accounts: AccountService | None = None,
     ) -> None:
+        self.accounts = accounts
         self._settings = settings
         self._github = github
         self._repository = repository
@@ -64,19 +70,26 @@ class ReviewService:
         self._graph = build_graph(settings, github, llm, checkpointer)
         self._slots = asyncio.Semaphore(settings.api_max_concurrent_reviews)
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        # Workflow step to "running", "done" or "failed", while a review is being processed
+        self._progress: dict[str, dict[str, str]] = {}
 
     # -- commands --------------------------------------------------------------------------
 
-    async def start(self, pr_url: str, *, force: bool = False) -> ReviewRecord:
+    async def start(
+        self, pr_url: str, *, force: bool = False, owner_id: str | None = None
+    ) -> ReviewRecord:
         """Start a review, or return the existing one for the same commit and configuration."""
         ref = parse_pull_request_url(pr_url, self._settings.github_web_host)
-        pr = await self._github.get_pull_request(ref)
+        with acting_as(owner_id):
+            pr = await self._github.get_pull_request(ref)
         now = datetime.now(UTC)
         record = ReviewRecord(
-            review_id=self._review_id(pr, uuid.uuid4().hex if force else ""),
+            review_id=self._review_id(pr, owner_id, uuid.uuid4().hex if force else ""),
             pr_url=pr.html_url,
             pr=ref,
+            pr_title=pr.title,
             head_sha=pr.head_sha,
+            owner_id=owner_id,
             status=ReviewStatus.RUNNING,
             created_at=now,
             updated_at=now,
@@ -154,6 +167,12 @@ class ReviewService:
             raise ReviewNotFoundError(f"No review with id {review_id}")
         return record
 
+    async def list_recent(self, owner_id: str | None, limit: int = 30) -> list[ReviewRecord]:
+        return await self._repository.list_recent(owner_id, limit)
+
+    def progress(self, review_id: str) -> dict[str, str]:
+        return dict(self._progress.get(review_id, {}))
+
     async def wait(self, review_id: str) -> ReviewRecord:
         """Wait until the review finishes or needs a decision."""
         if task := self._tasks.get(review_id):
@@ -162,8 +181,10 @@ class ReviewService:
 
     # -- execution -------------------------------------------------------------------------
 
-    def _review_id(self, pr: PRMetadata, nonce: str) -> str:
+    def _review_id(self, pr: PRMetadata, owner_id: str | None, nonce: str) -> str:
         key = f"{pr.ref}@{pr.head_sha}|{self._settings.llm_model}|{PROMPT_VERSION}|{nonce}"
+        if owner_id:
+            key += f"|{owner_id}"  # users have separate reviews, even of the same PR
         return hashlib.sha256(key.lower().encode()).hexdigest()[:24]
 
     def _launch(self, review_id: str) -> None:
@@ -182,7 +203,7 @@ class ReviewService:
         async with self._slots:
             record = await self.get(review_id)
             started = time.perf_counter()
-            with self._tracing.activate(review_id):
+            with self._tracing.activate(review_id), acting_as(record.owner_id):
                 logger.info("review running", extra={"pr": str(record.pr)})
                 try:
                     await self._advance(record)
@@ -196,6 +217,7 @@ class ReviewService:
                     logger.exception("review crashed")
                 record.duration_seconds += round(time.perf_counter() - started, 3)
                 await self._repository.save(record)
+                self._progress.pop(review_id, None)
                 logger.info("review paused or finished", extra={"status": record.status.value})
             if record.status in _FINISHED:
                 # Checkpoints contain source code; do not keep them longer than needed.
@@ -227,7 +249,9 @@ class ReviewService:
             graph_input = Command(resume=record.decision.model_dump(mode="json"))
         else:
             graph_input = None  # continue after the last completed step
-        await self._graph.ainvoke(graph_input, config)
+        steps = self._progress[record.review_id] = {}
+        async for event in self._graph.astream(graph_input, config, stream_mode="tasks"):
+            _track(steps, event)
 
         snapshot = await self._graph.aget_state(config)
         values = snapshot.values
@@ -247,6 +271,17 @@ class ReviewService:
         await asyncio.to_thread(self._tracing.flush)
 
 
+def _track(steps: dict[str, str], event: Any) -> None:
+    name = event["name"]
+    if "result" not in event and "error" not in event:
+        steps[name] = "running"
+        return
+    result = event.get("result") or {}
+    values = result.values() if isinstance(result, dict) else ()
+    failed = any(isinstance(v, AgentResult) and v.failures for v in values)
+    steps[name] = "failed" if failed or event.get("error") else "done"
+
+
 @asynccontextmanager
 async def create_service(
     settings: Settings,
@@ -257,8 +292,25 @@ async def create_service(
     """Composition root: the only place that knows the concrete adapters."""
     await asyncio.to_thread(settings.data_dir.mkdir, parents=True, exist_ok=True)
     async with AsyncExitStack() as stack:
+        accounts: AccountService | None = None
+        if settings.vault_key:
+            accounts_db = await stack.enter_async_context(
+                aiosqlite.connect(settings.data_dir / "accounts.db")
+            )
+            accounts = AccountService(
+                accounts_db,
+                VaultCipher(settings.vault_key.get_secret_value()),
+                allow_signup=settings.accounts_allow_signup,
+            )
+            await accounts.setup()
         if github is None:
-            github = GitHubClient(settings, build_auth(settings))
+            auth: GitHubAuth
+            if accounts:
+                has_own = settings.github_app_id or settings.github_token
+                auth = PerUserAuth(accounts, build_auth(settings) if has_own else None)
+            else:
+                auth = build_auth(settings)
+            github = GitHubClient(settings, auth)
             stack.push_async_callback(github.aclose)
         if llm is None:
             llm = build_llm(settings)
@@ -273,6 +325,6 @@ async def create_service(
         await repository.setup()
         checkpointer = AsyncSqliteSaver(checkpoints_db, serde=checkpoint_serializer())
         await checkpointer.setup()
-        service = ReviewService(settings, github, llm, repository, checkpointer)
+        service = ReviewService(settings, github, llm, repository, checkpointer, accounts)
         stack.push_async_callback(service.aclose)
         yield service

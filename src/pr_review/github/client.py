@@ -266,7 +266,13 @@ def _permanent_error(method: str, path: str, response: httpx.Response) -> GitHub
         detail = f"{body.get('message', '')} {body.get('errors') or ''}".strip()
     except (ValueError, AttributeError):
         detail = ""
-    message = f"{method} {path}: HTTP {response.status_code} {detail}"[:500]
+    hint = {
+        401: "GitHub rejected the token. It may be expired or revoked. ",
+        403: "The GitHub token lacks a permission. It needs Contents: read and "
+        "Pull requests: read and write on this repository. ",
+        404: "Not found. The link may be wrong, or the token has no access to it. ",
+    }.get(response.status_code, "")
+    message = f"{hint}({method} {path}: HTTP {response.status_code} {detail})"[:500]
     if response.status_code == 404:
         return GitHubNotFoundError(message, 404)
     if response.status_code == 422:

@@ -321,3 +321,16 @@ async def test_source_code_is_deleted_when_the_review_ends(open_service, make_se
     with sqlite3.connect(make_settings().data_dir / "checkpoints.db") as db:
         assert db.execute("SELECT count(*) FROM checkpoints").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM writes").fetchone() == (0,)
+
+
+async def test_progress_is_visible_while_agents_run(open_service):
+    llm = FakeLLM(FULL, delay=0.3)
+    async with open_service(llm=llm) as service:
+        review_id = (await service.start(PR_URL)).review_id
+        while len(llm.calls) < 3:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        progress = service.progress(review_id)
+        assert progress["fetch_pr"] == "done"
+        assert progress["bug_agent"] == progress["style_agent"] == "running"
+        await service.wait(review_id)
+        assert service.progress(review_id) == {}

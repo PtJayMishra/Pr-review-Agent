@@ -51,21 +51,43 @@ pr-review review https://github.com/owner/repo/pull/123                # then as
 
 With `--no-publish`, public PRs work without GitHub credentials (at most 60 requests per hour).
 
-## Run the API
+## Use the web interface
 
 ```bash
-pr-review serve              # or: docker compose up --build
+pr-review init                                    # once: adds VAULT_KEY to .env
+cd frontend && npm install && npm run build && cd ..
+pr-review serve                                   # then open http://127.0.0.1:8000
+```
+
+Create an account, add your GitHub token under Settings, and paste a pull request URL. When the
+review is ready, untick what you disagree with, then submit or cancel. Reviews use only the token of
+the person who started them, never `GITHUB_TOKEN` from `.env`.
+
+For frontend development, run `pr-review serve` and, in `frontend`, `npm run dev`.
+
+**Before putting it on the internet:**
+
+- Serve it over HTTPS through a reverse proxy that sets `X-Forwarded-Proto` and `X-Forwarded-For`, and
+  start it with `FORWARDED_ALLOW_IPS` set to the proxy's address. Without that, session cookies are
+  not marked `Secure`, and login throttling counts everyone as one client.
+- Create your accounts, then set `ACCOUNTS_ALLOW_SIGNUP=false`. Every account spends your LLM quota.
+- There is no email verification or password reset, because no mail service is connected.
+
+## Use the API from scripts
+
+```bash
+pr-review serve              # or: docker compose up --build (includes the web interface)
 ```
 
 Set `API_AUTH_TOKEN` and send it as a bearer token.
 
 | Request | Purpose |
 |---|---|
-| `POST /reviews` `{"pr_url": "...", "force": false}` | Start a review, or get the existing one for this commit |
-| `GET /reviews/{id}` | Status, structured report, timings |
-| `GET /reviews/{id}/report` | The report as Markdown |
-| `POST /reviews/{id}/decision` `{"approved": true, "reviewer": "...", "finding_ids": ["..."]}` | Publish all or selected findings, or reject |
-| `POST /reviews/{id}/resume` | Continue an interrupted review |
+| `POST /api/reviews` `{"pr_url": "...", "force": false}` | Start a review, or get the existing one for this commit |
+| `GET /api/reviews/{id}` | Status, structured report, timings |
+| `GET /api/reviews/{id}/report` | The report as Markdown |
+| `POST /api/reviews/{id}/decision` `{"approved": true, "reviewer": "...", "finding_ids": ["..."]}` | Publish all or selected findings, or reject |
+| `POST /api/reviews/{id}/resume` | Continue an interrupted review |
 | `GET /healthz` | Liveness (no authentication) |
 
 Statuses: `running` → `awaiting_approval` → `publishing` → `published`, or `rejected`, `stale` (the
@@ -84,6 +106,7 @@ All settings are environment variables; `.env.example` has the common ones and
 ```bash
 pytest                       # no network or credentials needed
 ruff check . && mypy
+cd frontend && npm test && npm run typecheck
 
 pr-review eval --case sql_injection              # one case; makes paid LLM calls
 pr-review eval --repetitions 3 --judge           # all metrics

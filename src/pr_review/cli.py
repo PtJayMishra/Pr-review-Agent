@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import getpass
 import sys
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -24,6 +25,8 @@ def main() -> None:
     serve = commands.add_parser("serve", help="run the HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+
+    commands.add_parser("init", help="add the secrets the web interface needs to .env")
 
     review = commands.add_parser("review", help="review one pull request")
     review.add_argument("pr_url")
@@ -53,6 +56,8 @@ def main() -> None:
                 port=args.port,
                 log_config=None,
             )
+        elif args.command == "init":
+            _init()
         elif args.command == "review":
             sys.exit(asyncio.run(_review(args.pr_url, args.force, not args.no_publish)))
         else:
@@ -77,6 +82,22 @@ def main() -> None:
         sys.exit(f"Configuration error: {problems}")
     except (ReviewError, RuntimeError) as exc:
         sys.exit(f"Error: {exc}")
+
+
+def _init() -> None:
+    """Add VAULT_KEY to .env if it is missing. An existing key is never replaced, because the
+    saved tokens could no longer be read."""
+    from dotenv import dotenv_values, set_key
+
+    from pr_review.accounts.crypto import new_vault_key
+
+    path = Path(".env")
+    if path.exists() and dotenv_values(path).get("VAULT_KEY"):
+        print(f"VAULT_KEY is already set in {path.absolute()}")
+        return
+    path.touch(mode=0o600)
+    set_key(path, "VAULT_KEY", new_vault_key())
+    print(f"Added VAULT_KEY to {path.absolute()}. Back it up: saved tokens depend on it.")
 
 
 async def _review(pr_url: str, force: bool, publish: bool) -> int:

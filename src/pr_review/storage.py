@@ -69,6 +69,14 @@ class SqliteReviewRepository:
         await self._db.commit()
         return cursor.rowcount == 1
 
+    async def list_recent(self, owner_id: str | None, limit: int) -> list[ReviewRecord]:
+        cursor = await self._db.execute(
+            "SELECT data FROM reviews WHERE json_extract(data, '$.owner_id') IS ? "
+            "ORDER BY json_extract(data, '$.created_at') DESC LIMIT ?",
+            (owner_id, limit),
+        )
+        return [ReviewRecord.model_validate_json(row[0]) for row in await cursor.fetchall()]
+
     async def list_by_status(self, statuses: set[ReviewStatus]) -> list[ReviewRecord]:
         marks = ",".join("?" * len(statuses))
         cursor = await self._db.execute(

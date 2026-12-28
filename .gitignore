@@ -8,3 +8,4 @@ __pycache__/
 *.pem
 data/
 dist/
+node_modules/

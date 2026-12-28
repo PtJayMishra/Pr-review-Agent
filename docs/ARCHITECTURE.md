@@ -147,3 +147,27 @@ processes, three parts need replacing: `SqliteReviewRepository` by a PostgreSQL 
 `AsyncSqliteSaver` by LangGraph's PostgreSQL checkpointer, and `asyncio.create_task` in
 `ReviewService._launch` by a job queue. `recover()` would then need a lease, so that two processes do
 not pick up the same review. The graph, agents and adapters stay the same.
+
+## Web interface and accounts
+
+The React app in `frontend/` is served by the same process, so there is no CORS to configure and the
+session cookie can be `SameSite=Strict`. Visual decisions are in [DESIGN.md](DESIGN.md). Every page is
+a separate download, and finding details are rendered only when opened.
+
+**How a GitHub token is protected**
+
+- It is encrypted with AES-256-GCM before it is stored. The key (`VAULT_KEY`) is in the environment and
+  not in the database, so a stolen database alone is useless. Someone who has both, or who controls
+  the running server, can read tokens.
+- The user id is part of the encryption, so a row copied to another account does not decrypt.
+- It never goes back to a browser: the API returns the account name and last four characters only.
+- It never enters the workflow state, checkpoints, logs or traces. The GitHub adapter looks it up when
+  needed, by the review's owner (`accounts/github_auth.py`).
+- A user's review never falls back to the server's own `GITHUB_TOKEN`.
+
+**Accounts.** Passwords are hashed with Argon2id. The session cookie is `HttpOnly`; the database holds
+only its hash, and logging out invalidates it. Changes need a custom header, which other sites cannot
+send. Failed logins are throttled and do not reveal whether an account exists; sign-up does say when
+an email is taken. Someone else's review answers 404, like one that does not exist.
+
+Tests: `test_accounts.py`, and `*.test.ts(x)` in `frontend/src`.

@@ -243,7 +243,9 @@ class ReviewRecord(Model):
     review_id: str
     pr_url: str
     pr: PullRequestRef
+    pr_title: str = ""
     head_sha: str
+    owner_id: str | None = None  # None: started through the API token or the command line
     status: ReviewStatus
     created_at: datetime
     updated_at: datetime

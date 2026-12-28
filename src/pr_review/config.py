@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     # API
     api_auth_token: SecretStr | None = None
     api_allow_unauthenticated: bool = False
+    # Encrypts users' GitHub tokens. Setting it turns on accounts and the web interface.
+    # Create it with "pr-review init"; if it changes, users must enter their tokens again.
+    vault_key: SecretStr | None = None
+    accounts_allow_signup: bool = True
+    frontend_dir: Path = Path("frontend/dist")
     api_max_concurrent_reviews: int = Field(default=4, ge=1)
 
     # LangSmith
