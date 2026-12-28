@@ -1,0 +1,30 @@
+id = "clean_refactor"
+title = "Extract tax calculation"
+body = "No behaviour change."
+
+[[files]]
+path = "billing/totals.py"
+before = '''
+from decimal import Decimal
+
+TAX_RATE = Decimal("0.21")
+
+
+def invoice_total(lines: list[Decimal]) -> Decimal:
+    subtotal = sum(lines, Decimal("0"))
+    return subtotal + subtotal * TAX_RATE
+'''
+after = '''
+from decimal import Decimal
+
+TAX_RATE = Decimal("0.21")
+
+
+def tax_for(amount: Decimal) -> Decimal:
+    return amount * TAX_RATE
+
+
+def invoice_total(lines: list[Decimal]) -> Decimal:
+    subtotal = sum(lines, Decimal("0"))
+    return subtotal + tax_for(subtotal)
+'''

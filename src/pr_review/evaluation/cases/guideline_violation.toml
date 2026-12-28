@@ -1,0 +1,41 @@
+id = "guideline_violation"
+title = "Add retry helper"
+guidelines = '''
+# Contributing
+- Do not use print() in library code. Use the module logger.
+- Function names are snake_case.
+'''
+
+[[files]]
+path = "lib/retry.py"
+after = '''
+import time
+from collections.abc import Callable
+
+
+def retryCall[T](func: Callable[[], T], attempts: int = 3) -> T:
+    """Call func, retrying on ConnectionError with a one second pause."""
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
+    for attempt in range(1, attempts):
+        try:
+            return func()
+        except ConnectionError as exc:
+            print("attempt failed", attempt, exc)
+            time.sleep(1)
+    return func()
+'''
+
+[[expected]]
+agent = "style"
+categories = ["naming", "project_guideline"]
+path = "lib/retry.py"
+anchor = "def retryCall"
+issue = "The function name is camelCase, but the guidelines require snake_case."
+
+[[expected]]
+agent = "style"
+categories = ["project_guideline", "maintainability"]
+path = "lib/retry.py"
+anchor = "print("
+issue = "print() is used in library code, but the guidelines require the module logger."

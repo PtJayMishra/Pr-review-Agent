@@ -1,0 +1,25 @@
+id = "query_in_loop"
+title = "Export all customers with their order counts"
+body = "Used by the nightly export; the table has around 400,000 customers."
+
+[[files]]
+path = "reports/export.py"
+after = '''
+from reports.db import Session
+from reports.models import Customer, Order
+
+
+def export_rows(session: Session) -> list[dict]:
+    rows = []
+    for customer in session.query(Customer).all():
+        orders = session.query(Order).filter(Order.customer_id == customer.id).count()
+        rows.append({"id": customer.id, "name": customer.name, "orders": orders})
+    return rows
+'''
+
+[[expected]]
+agent = "bug"
+categories = ["performance"]
+path = "reports/export.py"
+anchor = "Order.customer_id == customer.id"
+issue = "One query per customer (N+1); use a single grouped query instead."

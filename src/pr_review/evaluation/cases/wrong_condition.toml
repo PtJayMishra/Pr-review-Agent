@@ -1,0 +1,34 @@
+id = "wrong_condition"
+title = "Free shipping from 50 euros"
+body = "Orders of 50 euros or more ship for free. Smaller orders pay 4.99."
+
+[[files]]
+path = "shop/shipping.py"
+before = '''
+from decimal import Decimal
+
+FLAT_RATE = Decimal("4.99")
+
+
+def shipping_cost(total: Decimal) -> Decimal:
+    return FLAT_RATE
+'''
+after = '''
+from decimal import Decimal
+
+FLAT_RATE = Decimal("4.99")
+FREE_SHIPPING_FROM = Decimal("50")
+
+
+def shipping_cost(total: Decimal) -> Decimal:
+    if total < FREE_SHIPPING_FROM:
+        return Decimal("0")
+    return FLAT_RATE
+'''
+
+[[expected]]
+agent = "bug"
+categories = ["incorrect_condition", "logic_error", "intent_mismatch"]
+path = "shop/shipping.py"
+anchor = "if total < FREE_SHIPPING_FROM"
+issue = "The condition is inverted: small orders ship for free and large orders pay."

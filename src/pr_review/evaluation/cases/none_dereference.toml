@@ -1,0 +1,32 @@
+id = "none_dereference"
+title = "Show the customer's city on orders"
+
+[[files]]
+path = "orders/views.py"
+before = '''
+from orders.models import Order
+
+
+def order_summary(order: Order) -> dict:
+    return {"id": order.id, "total": order.total}
+'''
+after = '''
+from orders.models import Address, Order
+
+
+def find_address(order: Order) -> Address | None:
+    """Return the shipping address, or None for digital orders."""
+    return order.addresses.get("shipping")
+
+
+def order_summary(order: Order) -> dict:
+    address = find_address(order)
+    return {"id": order.id, "total": order.total, "city": address.city}
+'''
+
+[[expected]]
+agent = "bug"
+categories = ["null_reference", "runtime_exception", "edge_case"]
+path = "orders/views.py"
+anchor = "address.city"
+issue = "find_address returns None for digital orders, so address.city raises AttributeError."

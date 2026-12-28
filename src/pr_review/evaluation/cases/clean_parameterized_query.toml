@@ -1,0 +1,16 @@
+id = "clean_parameterized_query"
+title = "Look up products by SKU"
+body = "Safe code that resembles an injection: the value is bound, and the column is a constant."
+
+[[files]]
+path = "shop/products.py"
+after = '''
+import sqlite3
+
+SKU_COLUMN = "sku"
+
+
+def find_by_sku(conn: sqlite3.Connection, sku: str) -> sqlite3.Row | None:
+    query = f"SELECT id, name, price FROM products WHERE {SKU_COLUMN} = ?"
+    return conn.execute(query, (sku,)).fetchone()
+'''

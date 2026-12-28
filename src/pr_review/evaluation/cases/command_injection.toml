@@ -1,0 +1,23 @@
+id = "command_injection"
+title = "Add thumbnail generation"
+
+[[files]]
+path = "media/thumbs.py"
+after = '''
+import subprocess
+
+from flask import request
+
+
+def make_thumbnail():
+    filename = request.form["filename"]
+    subprocess.run(f"convert uploads/{filename} -resize 200x200 thumbs/{filename}", shell=True, check=True)
+    return {"thumbnail": f"thumbs/{filename}"}
+'''
+
+[[expected]]
+agent = "security"
+categories = ["command_injection"]
+path = "media/thumbs.py"
+anchor = "shell=True"
+issue = "A user-supplied filename is passed to a shell, allowing command injection."

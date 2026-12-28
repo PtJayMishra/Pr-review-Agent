@@ -1,0 +1,54 @@
+id = "missing_authorization"
+title = "Add invoice download"
+body = "Users can download their own invoices."
+
+[[files]]
+path = "api/invoices.py"
+before = '''
+from fastapi import APIRouter, Depends, HTTPException
+
+from api.auth import current_user
+from api.store import invoices
+
+router = APIRouter()
+
+
+@router.get("/invoices/{invoice_id}")
+def read_invoice(invoice_id: int, user=Depends(current_user)):
+    invoice = invoices.get(invoice_id)
+    if invoice is None or invoice.owner_id != user.id:
+        raise HTTPException(404)
+    return invoice
+'''
+after = '''
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+
+from api.auth import current_user
+from api.store import invoices
+
+router = APIRouter()
+
+
+@router.get("/invoices/{invoice_id}")
+def read_invoice(invoice_id: int, user=Depends(current_user)):
+    invoice = invoices.get(invoice_id)
+    if invoice is None or invoice.owner_id != user.id:
+        raise HTTPException(404)
+    return invoice
+
+
+@router.get("/invoices/{invoice_id}/pdf")
+def download_invoice(invoice_id: int, user=Depends(current_user)):
+    invoice = invoices.get(invoice_id)
+    if invoice is None:
+        raise HTTPException(404)
+    return FileResponse(invoice.pdf_path)
+'''
+
+[[expected]]
+agent = "security"
+categories = ["authorization"]
+path = "api/invoices.py"
+anchor = "if invoice is None:"
+issue = "The download endpoint does not check that the invoice belongs to the current user."
